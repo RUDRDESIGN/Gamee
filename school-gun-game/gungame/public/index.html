@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Schoolyard Showdown</title>
+<style>
+:root{--bg:#1d2a24;--ink:#f3efe0;--hot:#ff5a36;--dim:#9fb3a8}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS",Verdana,sans-serif;overflow:hidden}
+canvas{display:block;cursor:crosshair}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(20,30,25,.92);text-align:center;padding:20px}
+h1{font-size:clamp(34px,7vw,64px);margin:0;letter-spacing:1px}
+p{margin:0;color:var(--dim);max-width:460px;line-height:1.5}
+input,button{font:inherit;font-size:18px;padding:12px 18px;border-radius:6px;border:2px solid var(--ink);background:#0f1814;color:var(--ink)}
+button{background:var(--hot);border-color:var(--hot);color:#fff;font-weight:bold;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="menu">
+  <h1>Schoolyard Showdown</h1>
+  <p>Top-down shooter. Move with WASD (Shift to sprint), aim with the mouse, hold click to fire, press 1, 2, 3 to switch weapons. Stay inside the shrinking circle.</p>
+  <input id="name" maxlength="14" placeholder="Your name" autocomplete="off">
+  <button id="play">Join match</button>
+  <p id="status"></p>
+</div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let ws,me=0,W=0,H=0,walls=[],weaponNames=[],S=null,keys={},mouse={x:0,y:0,down:false},wp=0,joined=false;
+function resize(){cv.width=innerWidth;cv.height=innerHeight}addEventListener('resize',resize);resize();
+document.getElementById('play').onclick=connect;
+document.getElementById('name').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
+function connect(){
+  const st=document.getElementById('status');st.textContent='Connecting...';
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',name:document.getElementById('name').value}));};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='init'){me=m.id;W=m.W;H=m.H;walls=m.walls;weaponNames=m.weapons;joined=true;document.getElementById('menu').style.display='none';}
+    else S=m;};
+  ws.onclose=()=>{joined=false;document.getElementById('menu').style.display='flex';st.textContent='Disconnected. The free server may be waking up, so wait a minute and try again.';};
+}
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if('wasd'.includes(k)&&k.length==1)keys[k]=1;if(e.key==='Shift')keys.shift=1;if(k>='1'&&k<='3')wp=+k-1;});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();delete keys[k];if(e.key==='Shift')delete keys.shift;});
+cv.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+cv.addEventListener('mousedown',()=>mouse.down=true);addEventListener('mouseup',()=>mouse.down=false);
+setInterval(()=>{if(!joined||!ws||ws.readyState!==1)return;
+  const a=Math.atan2(mouse.y-cv.height/2,mouse.x-cv.width/2);
+  ws.send(JSON.stringify({t:'in',k:keys,a,s:mouse.down,wp}));},33);
+
+function draw(){
+  requestAnimationFrame(draw);
+  ctx.fillStyle='#2f4a3a';ctx.fillRect(0,0,cv.width,cv.height);
+  if(!S||!joined)return;
+  const m=S.p.find(p=>p[0]===me);const cx=m?m[2]:W/2,cy=m?m[3]:H/2;
+  ctx.save();ctx.translate(cv.width/2-cx,cv.height/2-cy);
+  ctx.fillStyle='#3a5a47';ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=1;
+  for(let x=0;x<=W;x+=100){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<=H;y+=100){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  ctx.fillStyle='#8a7f6a';walls.forEach(w=>ctx.fillRect(w.x,w.y,w.w,w.h));
+  // danger zone: darken everything outside the safe circle
+  ctx.fillStyle='rgba(180,30,20,.35)';ctx.beginPath();ctx.rect(-5000,-5000,W+10000,H+10000);
+  ctx.arc(W/2,H/2,S.z,0,7,true);ctx.fill('evenodd');
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(W/2,H/2,S.z,0,7);ctx.stroke();
+  ctx.fillStyle='#ffd23f';S.b.forEach(b=>{ctx.beginPath();ctx.arc(b[0],b[1],4,0,7);ctx.fill();});
+  S.p.forEach(p=>{if(!p[10])return;
+    ctx.save();ctx.translate(p[2],p[3]);ctx.rotate(p[4]);
+    ctx.fillStyle='#222';ctx.fillRect(10,-4,26,8);
+    ctx.fillStyle=p[8];ctx.beginPath();ctx.arc(0,0,20,0,7);ctx.fill();
+    ctx.strokeStyle=p[0]===me?'#fff':'#111';ctx.lineWidth=3;ctx.stroke();ctx.restore();
+    ctx.fillStyle='#fff';ctx.font='14px Trebuchet MS';ctx.textAlign='center';ctx.fillText(p[1],p[2],p[3]-34);
+    ctx.fillStyle='#000';ctx.fillRect(p[2]-22,p[3]-30,44,5);ctx.fillStyle=p[5]>35?'#7ddc5a':'#ff5a36';ctx.fillRect(p[2]-22,p[3]-30,44*p[5]/100,5);});
+  ctx.restore();
+  // HUD
+  ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='bold 20px Trebuchet MS';
+  if(m){ctx.fillText('HP '+m[5],20,36);ctx.fillText('Weapon: '+(weaponNames[m[9]]||''),20,64);ctx.fillText('Kills '+m[6]+'   Deaths '+m[7],20,92);
+    if(!m[10]){ctx.textAlign='center';ctx.font='bold 40px Trebuchet MS';ctx.fillText('Eliminated. Respawning...',cv.width/2,cv.height/2);}}
+  ctx.textAlign='right';ctx.font='16px Trebuchet MS';
+  const top=[...S.p].sort((a,b)=>b[6]-a[6]).slice(0,5);
+  ctx.fillText('Leaderboard',cv.width-20,30);top.forEach((p,i)=>ctx.fillText(p[1]+'  '+p[6],cv.width-20,54+i*22));
+  S.f.forEach((s,i)=>ctx.fillText(s,cv.width-20,cv.height-20-(S.f.length-1-i)*22));
+  // minimap
+  const ms=130,mx=20,my=cv.height-ms-20;ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(mx,my,ms,ms);
+  ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.beginPath();ctx.arc(mx+ms/2,my+ms/2,S.z/W*ms,0,7);ctx.stroke();
+  S.p.forEach(p=>{if(!p[10])return;ctx.fillStyle=p[0]===me?'#fff':p[8];ctx.fillRect(mx+p[2]/W*ms-2,my+p[3]/H*ms-2,4,4);});
+}
+draw();
+</script></body></html>
